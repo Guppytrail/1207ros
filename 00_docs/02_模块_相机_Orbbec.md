@@ -152,15 +152,45 @@ tegra-capture-vi:4
 /dev/video12  ir_r    (GREY)  + /dev/video13  metadata
 ```
 
-### 2.2 能力
+### 2.2 能力（SDK 枚举，共 520 个 profile）
 
-**实测能力**：
+```bash
+ros2 run orbbec_camera list_camera_profile_mode_node
+```
+
+**按传感器统计：**
+
+| 传感器 | profile 数 | 说明 |
+|---|---|---|
+| `OB_SENSOR_COLOR` | 336 | 9 种分辨率 × 6 档帧率 × 7 种像素格式 |
+| `OB_SENSOR_DEPTH` | 55 | 见下 |
+| `OB_SENSOR_IR_LEFT` | 55 | 同深度 |
+| `OB_SENSOR_IR_RIGHT` | 55 | 同深度 |
+| `OB_SENSOR_ACCEL` | 5 | **IMU 可用**（见第六章）|
+| `OB_SENSOR_GYRO` | 5 | **IMU 可用** |
+
+**彩色支持的 9 种分辨率**（每种 5/10/15/20/30/60 fps）：
 
 ```
-color   MJPG   1280x800 / 1280x720 / 848x480 / 640x480   5-60 fps
-depth   Z16    同上                                       5-30 fps
-ir_l/r  GREY   同上
+1280x800  1280x720  848x480  640x480  640x400  640x360  480x270  424x240
 ```
+
+**深度 / 红外支持的分辨率**（每种 5/10/15/20/30 fps）：
+
+```
+1280x800  1280x720  848x480  640x480  640x400  640x360  480x270  424x266  424x240
+```
+
+**特殊档位：深度 `424x240` 支持 60 fps 和 90 fps。** 这是全机型最高的帧率档。
+
+**深度工作模式：不支持**
+
+```bash
+ros2 run orbbec_camera list_depth_work_mode_node
+# 输出：Current device not support depth work mode!
+```
+
+`list_devices_node` 报的 7 个 `device_preset`（Default / Hand / High Accuracy / High Density / Medium Density / Factory Calib / Custom）是**设备预设**，不是深度工作模式。
 
 ### 2.3 三个关键点
 
@@ -267,7 +297,101 @@ ros2 launch orbbec_camera gemini_330_series.launch.py \
 
 **这条尚未在本工程验证。**
 
-## 六、版本与来源
+## 六、IMU
+
+### 6.1 可用性：可用，但不走 IIO
+
+**判断方法很重要——查错地方会得出错误结论。**
+
+```bash
+# 错误方法：查 IIO 设备（得到 0 个，会误判为不可用）
+ls /sys/bus/iio/devices/iio:device*
+# 0
+
+# 正确方法：查 SDK 的 profile
+ros2 run orbbec_camera list_camera_profile_mode_node | grep -E "ACCEL|GYRO"
+# OB_SENSOR_ACCEL profile: ...   (5 个)
+# OB_SENSOR_GYRO  profile: ...   (5 个)
+```
+
+**IMU 通过 Orbbec SDK 自己的路径访问，不是 Linux 的 IIO 子系统。**
+
+### 6.2 开启方法
+
+IMU **默认关闭**，必须显式开启：
+
+```bash
+ros2 launch orbbec_camera gemini_330_series.launch.py \
+  uvc_backend:=v4l2 \
+  enable_accel:=true \
+  enable_gyro:=true \
+  enable_sync_output_accel_gyro:=true
+```
+
+### 6.3 话题名（和直觉不一样）
+
+| 话题 | 类型 | 说明 |
+|---|---|---|
+| **`/camera/gyro_accel/sample`** | `sensor_msgs/msg/Imu` | **合并的 IMU 数据** |
+| `/camera/accel/imu_info` | — | 加速度计信息 |
+| `/camera/gyro/imu_info` | — | 陀螺仪信息 |
+
+**注意：**
+
+- 不叫 `/camera/imu`
+- 也不是分开的 `/camera/accel/sample` 和 `/camera/gyro/sample`
+- `enable_sync_output_accel_gyro:=true` 时，两路**合并成一个话题** `/camera/gyro_accel/sample`
+
+### 6.4 实测参数
+
+```
+陀螺仪    量程 1000 dps    采样率 200 Hz
+加速度计  量程 4 g         采样率 200 Hz
+
+实测发布频率：172.4 / 170.7 Hz（目标 200 Hz，达成约 85%）
+```
+
+启动日志原文：
+
+```
+stream gyro full scale range 1000dps sample rate 200hz
+stream accel full scale range 4g sample rate 200hz
+start accel stream with range: 4g,rate:200hz, and start gyro stream with range:1000dps,rate:200hz
+```
+
+### 6.5 数据验证（静止状态）
+
+```
+frame_id = camera_accel_gyro_optical_frame
+
+orientation:            x=0 y=0 z=0 w=1，orientation_covariance[0]=-1.0（不提供姿态）
+
+angular_velocity:       x=-0.0117   y=-0.00053   z=-0.00053   rad/s
+linear_acceleration:    x= 0.139    y=-9.654     z=-1.592     m/s²
+```
+
+**物理检验：**
+
+| 检验项 | 计算 | 结论 |
+|---|---|---|
+| 重力模长 | sqrt(0.139² + 9.654² + 1.592²) = **9.79 m/s²** | 对比 9.81，误差 0.2% ✓ |
+| y 轴 | -9.654 | y 轴朝下，与光学坐标系约定一致 ✓ |
+| x 轴 | 0.139 | 接近 0，相机基本水平 ✓ |
+| z 轴 | -1.592 | 有静态偏移，**需标定** |
+| 角速度 x | -0.0117 rad/s = -0.67 °/s | 静止零偏，**需标定** |
+
+**结论：IMU 数据可信，但存在零偏，用于的姿态推算前必须标定。**
+
+### 6.6 尚未验证
+
+- IMU 与图像的时间戳是否同源（硬件同步精度）
+- IMU 噪声密度、零偏稳定性（Allan 方差）
+- 加速度计 z 轴 -1.592 的静态偏移是否来自安装倾角
+- 采样率为什么只达成 85%（200 → 170）
+
+---
+
+## 七、版本与来源
 
 | 项 | 值 |
 |---|---|
@@ -288,7 +412,7 @@ brain（一代机）   包 2.8.7 / SDK 2.8.6
 
 ---
 
-## 七、怎么看图像
+## 八、怎么看图像
 
 板子通常不接显示器。有三种方式能实时看到画面。
 
@@ -369,3 +493,65 @@ curl -o frame.jpg "http://localhost:8080/snapshot?topic=/camera/color/image_raw&
 image_saver      报错 Unable to convert 16UC1 image to bgr8（深度是 16 位单通道）
 extract_images   对 compressed 话题不产文件
 ```
+
+---
+
+## 九、帧率现状与测量方法
+
+### 9.1 同日多次测量（同一台机器、同一配置）
+
+| 时间 | 配置 | 彩色 fps | 深度 fps |
+|---|---|---|---|
+| 14:45 | 仅图像 | 25.1 | 29.0 |
+| 15:57 | 图像 + IMU | 29.0 | 30.0 |
+| 16:02 | 仅图像 | 29.0 | 30.0 |
+| 16:03 | 图像 + IMU | 25.2 | 29.0 |
+
+**同一配置两次测量相差 4 fps。**
+
+### 9.2 对照实验：与 IMU 无关
+
+同一时段、只改 IMU 开关：
+
+```
+实验 A（不开 IMU）:  彩色 29.037   深度 30.010
+实验 B（开 IMU）:    彩色 25.183   深度 28.986
+```
+
+看起来"开 IMU 会掉帧"，但**实验 A 的配置在 14:45 测是 25.1**。
+**结论：不是 IMU 的影响，是测量本身不稳定。**
+
+### 9.3 测量方法学（教训）
+
+**单次 `ros2 topic hz` 测 15 秒的结论不可信。**
+
+正确做法：
+
+```bash
+# 1. 观察窗口至少 60 秒
+ros2 topic hz /camera/color/image_raw
+
+# 2. 每种配置至少重复 3 次（每次重启节点）
+# 3. 记录 average / min / max / std dev
+```
+
+**关键指标是 `std dev`，不是 average：**
+
+```
+average rate: 29.023
+  min: 0.030s max: 0.067s std dev: 0.00624s window: 30
+                                   ↑ 帧间隔抖动 6.24 ms
+```
+
+`min 0.030s / max 0.067s` 意味着帧间隔从 30 ms 抖到 67 ms —— **超过一倍的变化**。
+
+### 9.4 待查问题
+
+| # | 问题 | 状态 |
+|---|---|---|
+| 1 | 彩色帧率为什么在 25–29 之间波动 | 未查 |
+| 2 | 是否与驱动内部 YUYV→RGB 转换有关（带宽 +50%）| 未查 |
+| 3 | 640×480 及更低分辨率能否稳定 30 fps | 未查 |
+| 4 | 深度 `424x240@90fps` 能否达成 | 未查 |
+| 5 | 关闭 IMU 是否能减少抖动（需长窗口复测）| 未查 |
+| 6 | 硬件触发（`enable_gmsl_trigger`）能否消除波动 | 未查，需切 DTB |
