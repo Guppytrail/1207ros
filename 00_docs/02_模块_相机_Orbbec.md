@@ -6,7 +6,7 @@
 
 ---
 
-## 一、快速上手（从零到枚举出设备）
+## 一、快速上手
 
 以下全部是实测走过的路径，命令可直接复制，耗时是实测值。
 
@@ -25,47 +25,9 @@ journalctl -k | grep "obc_max96712.*locked"   # 解串器要显示某口 locked
 
 **官方仓库**：`https://github.com/orbbec/OrbbecSDK_ROS2`
 
-**版本**：用 `v2.10.7`（2026-12-21 下载的分支快照）
+**当前版本**： `v2.10.7`
 
-**三条获取途径，按可靠性排序：**
-
-| 方式 | 实测结果 |
-|---|---|
-| 网页下载 zip | **推荐**。截图见下 |
-| `git clone` | **实测失败**：33 分钟下 114 MB 后报 `remote did not send all necessary objects` |
-| 从别的机器拷 | 可用，但要确认来源没被改动过 |
-
-**网页下载步骤**：
-
-```
-1. 打开 https://github.com/orbbec/OrbbecSDK_ROS2
-2. 分支切到 v2-main
-3. Code → Download ZIP
-   得到 OrbbecSDK_ROS2-v2-main.zip（54 MB）
-4. 解压得到 OrbbecSDK_ROS2-v2-main/（169 MB）
-```
-
-**为什么不用 git clone**：GitHub SSH 在国内约 73 KB/s，169 MB 要 40 分钟，且中途断线会导致 pack 不完整。zip 是一次性传输，失败可重试，不存在半成品。
-
-### 2. 检查文件是否被安全软件加密
-
-**这一步在 Windows 上准备的文件必须做，Linux 上下载的可以跳过。**
-
-```bash
-# 取三个不同类型的文件检查
-file orbbec_camera/SDK/x64/lib/libOrbbecSDK.so.2.10.6   # 应为 ELF ... shared object
-file orbbec_camera/SDK/include/libobsensor/ObSensor.h   # 应为 C source, ASCII text
-file orbbec_camera/config/gemini330_series.yaml         # 应为 ASCII text
-```
-
-**判据**：
-
-- `ASCII text` / `ELF` → 正常
-- `data` 或乱码 → **被加密了，不能用**
-
-再把头文件前几行打出来，能看到 `// Copyright (c) Orbbec Inc.` 就说明是明文。
-
-### 3. 放入工程
+### 2. 放入工程
 
 ```bash
 # 目标位置
@@ -99,7 +61,7 @@ ldd "$DEST/orbbec_camera/SDK/x64/lib/libOrbbecSDK.so" | grep -c "not found"
 # 输出必须是 0
 ```
 
-### 4. 编译
+### 3. 编译
 
 ```bash
 cd <工程根>
@@ -121,7 +83,7 @@ orbbec_camera       3min 23s
 
 **注意**：如果 `30_ros_ws` 在 NVMe 上（`/media/user/...`），编译不占 eMMC 根分区。
 
-### 5. 验证设备（不开流）
+### 4. 验证设备（不开流）
 
 ```bash
 ros2 run orbbec_camera list_devices_node
@@ -149,7 +111,7 @@ device_preset count: 7
 
 **这七行能确认的**：SDK 认到了相机、型号对、序列号对、固件对、连接方式对，并且读出了 7 个深度预设。
 
-### 6. 启动相机（开流）
+### 5. 启动相机（开流）
 
 ```bash
 ros2 launch orbbec_camera gemini_330_series.launch.py
@@ -173,6 +135,8 @@ ros2 topic hz /camera/camera/color/image_raw
 
 ## 二、硬件与链路
 
+### 2.1 信号链路
+
 ```
 相机 GMSL2
    │ 同轴
@@ -188,6 +152,8 @@ tegra-capture-vi:4
 /dev/video12  ir_r    (GREY)  + /dev/video13  metadata
 ```
 
+### 2.2 能力
+
 **实测能力**：
 
 ```
@@ -196,13 +162,112 @@ depth   Z16    同上                                       5-30 fps
 ir_l/r  GREY   同上
 ```
 
-**关键点**：GMSL 相机不走 UVC。真正干活的是 `g300.ko`（Orbbec 厂商驱动）和 `obc_max96712.ko`（解串器驱动），不是内核的 `uvcvideo`。所以 `lsusb` 里看不到它。
+### 2.3 三个关键点
+
+**GMSL 相机不走 UVC**。真正干活的是 `g300.ko`（Orbbec 厂商驱动）和 `obc_max96712.ko`（解串器驱动），不是内核的 `uvcvideo`。所以 `lsusb` 里看不到它。
 
 **第二个解串器**：`9-006b` 是同一个包里的第二块 MAX96712，A/B/C/D 四口全程 unlocked，没接相机。
 
 ---
 
-## 三、版本与来源
+## 三、TF 树与坐标系
+
+`/tf_static` 里共 4 个变换：
+
+```
+camera_link                                    ← 根节点
+  └── camera_depth_frame                t=(0, 0, 0)
+        ├── camera_depth_optical_frame  t=(0, 0, 0)
+        └── camera_color_frame          t=(-0.0002, -0.0237, 0)
+              └── camera_color_optical_frame  t=(0, 0, 0)
+```
+
+**三个要点：**
+
+1. **根节点是 `camera_link`**，没有父节点。整机 TF 树需要把它挂到 `base_link` 上。
+2. **`camera_color_frame` 挂在 `camera_depth_frame` 下面**，不是直接挂 `camera_link`（D435i 是直接挂，这里是两级）。
+3. **`camera_depth_frame → camera_color_frame` 的 y 偏移 -23.7 mm 是彩色与深度传感器的物理基线**。
+
+光学坐标系的约定（`sensor_msgs/Image` 定义里写明）：
+
+```
++x 指向图像右侧
++y 指向图像下方
++z 指向图像平面内部（也就是镜头朝向）
+```
+
+所以 `*_optical_frame` 相对 `*_frame` 有一个固定旋转（把 ROS 的 x前-y左-z上 转成 光学 的 z前-x右-y下）。
+
+**验证命令：**
+
+```bash
+ros2 run tf2_ros tf2_echo camera_link camera_color_optical_frame
+```
+
+---
+
+## 四、数据格式
+
+| 流 | encoding | 分辨率 | step | 每像素字节 | 说明 |
+|---|---|---|---|---|---|
+| 彩色 | **`rgb8`** | 1280×720 | 3840 | 3 | 已经是 RGB，**不需要做 YUV 转换** |
+| 深度 | **`16UC1`** | 848×480 | 1696 | 2 | 16 位无符号，**单位毫米** |
+
+**彩色为什么是 rgb8 而不是 yuv422：** 硬件输出是 YUYV，驱动内部做了转换。
+
+源码证据（`ob_camera_node.cpp`）：
+
+```cpp
+// L95  格式映射
+{OB_FORMAT_YUYV, FORMAT_YUYV_TO_RGB}, {OB_FORMAT_UYVY, FORMAT_UYVY_TO_RGB},
+
+// L4266-4269  encoding 设置
+(format == OB_FORMAT_YUYV || format == OB_FORMAT_UYVY || ...)
+    encoding_[stream_index] = sensor_msgs::image_encodings::RGB8;
+```
+
+**代价**：YUYV 是 2 字节/像素，RGB8 是 3 字节/像素，**带宽增加 50%**。这可能是彩色帧率上不去的原因之一。
+
+**解析数据的公式：**
+
+```python
+# 彩色
+rgb = np.frombuffer(msg.data, dtype=np.uint8).reshape(msg.height, msg.width, 3)
+
+# 深度（单位：毫米）
+depth_mm = np.frombuffer(msg.data, dtype=np.uint16).reshape(msg.height, msg.width)
+```
+
+---
+
+## 五、时间参数
+
+| 参数 | 本工程默认值 | brain 的 camera.yaml | 差异 |
+|---|---|---|---|
+| `time_domain` | **`global`**（设备时钟） | **`system`**（主机时钟） | **不一致，需改** |
+| `enable_frame_sync` | `True` | `True` | 一致 |
+| `enable_sync_host_time` | `False` | 未设 | 本工程未开 |
+| `sync_mode` | `standalone` | 未设 | — |
+| `time_sync_period` | `6.0` | 未设 | — |
+| `enable_sync_output_accel_gyro` | `False` | `True` | 不一致 |
+
+**`time_domain=global` 的后果**：时间戳来自设备内部时钟，与主机时间有未知偏差。brain 的 `camera.yaml` 注释：
+
+> 使用主机系统时间打 stamp，与雷达/六维力及 healthcheck 的主机时钟对齐。
+> global 为设备全局时标，实测可相对主机偏数秒，易触发 JB-07-2007。
+
+**要改的话：**
+
+```bash
+ros2 launch orbbec_camera gemini_330_series.launch.py \
+  uvc_backend:=v4l2 \
+  time_domain:=system \
+  enable_sync_host_time:=true
+```
+
+**这条尚未在本工程验证。**
+
+## 六、版本与来源
 
 | 项 | 值 |
 |---|---|
@@ -223,64 +288,7 @@ brain（一代机）   包 2.8.7 / SDK 2.8.6
 
 ---
 
-## 四、踩坑记录
-
-### 坑 1：git clone 中途失败，114 MB 白下
-
-```
-现象：33 分钟后 error: remote did not send all necessary objects
-原因：GitHub SSH 在国内约 73 KB/s，中途断线导致 pack 不完整
-解决：改用网页下载 zip，一次性传输，失败可重试
-```
-
-### 坑 2：从 Windows 拷贝的软链会变成实体文件
-
-```
-现象：libOrbbecSDK.so 和 .so.2 各占 16 MB，总共多占 32 MB
-原因：Windows 文件系统不保留 Linux 软链
-解决：删掉副本，用 ln -sf 重建三层软链
-```
-
-### 坑 3：zip 解压在某些工具下同样破坏软链
-
-```
-同上。解压后必须 ls -la 检查是不是 lrwxrwxrwx
-```
-
-### 坑 4：Windows 上的文件可能被安全软件加密
-
-```
-现象：文件大小正常，但在 Linux 上 file 显示 "data"，ldd 报缺依赖
-检查：file <文件名>  应显示 ASCII text 或 ELF
-解决：优先在 Linux 上下载；必须用 Windows 文件时，传完立刻 file 验证
-```
-
-### 坑 5：`source xxx.sh | sed` 导致变量不生效
-
-```
-现象：source 完变量还是空的
-原因：管道让 source 跑在子 shell 里，环境变量不会传回父 shell
-解决：source 不要接管道。要过滤输出就先 source，再单独执行命令
-```
-
-### 坑 6：`set -u` 会让 ROS 的 setup.bash 报错退出
-
-```
-原因：ROS 的 setup 脚本引用了未定义变量，set -u 下直接中断
-解决：source 环境脚本时不要用 set -u
-```
-
-### 坑 7：ICMP 不通不代表主机不在线
-
-```
-现象：ping 不通的机器，TCP 22 却是开放的
-原因：防火墙挡 ICMP，但放行 TCP
-解决：探测主机时用 TCP 端口扫描，不要只依赖 ping
-```
-
----
-
-## 五、怎么看图像（不需要接显示器）
+## 七、怎么看图像
 
 板子通常不接显示器。有三种方式能实时看到画面。
 
@@ -301,7 +309,7 @@ ros2 launch orbbec_camera gemini_330_series.launch.py uvc_backend:=v4l2
 
 # 终端 2：视频服务（必须和相机同一个 ROS_DOMAIN_ID）
 source /opt/ros/humble/setup.bash
-export ROS_DOMAIN_ID=88
+export ROS_DOMAIN_ID=199
 ros2 run web_video_server web_video_server --ros-args -p port:=8080 -p address:=0.0.0.0
 ```
 
