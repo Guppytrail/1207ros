@@ -277,3 +277,87 @@ brain（一代机）   包 2.8.7 / SDK 2.8.6
 原因：防火墙挡 ICMP，但放行 TCP
 解决：探测主机时用 TCP 端口扫描，不要只依赖 ping
 ```
+
+---
+
+## 五、怎么看图像（不需要接显示器）
+
+板子通常不接显示器。有三种方式能实时看到画面。
+
+### 方式 1：web_video_server + 浏览器（推荐）
+
+**装一次：**
+
+```bash
+echo admin | sudo -S apt-get install -y ros-humble-web-video-server
+```
+
+**启动：**
+
+```bash
+# 终端 1：相机
+source 40_config/setup_env.sh
+ros2 launch orbbec_camera gemini_330_series.launch.py uvc_backend:=v4l2
+
+# 终端 2：视频服务（必须和相机同一个 ROS_DOMAIN_ID）
+source /opt/ros/humble/setup.bash
+export ROS_DOMAIN_ID=88
+ros2 run web_video_server web_video_server --ros-args -p port:=8080 -p address:=0.0.0.0
+```
+
+**浏览器打开：**
+
+```
+http://<板子IP>:8080/stream?topic=/camera/color/image_raw
+http://<板子IP>:8080/stream?topic=/camera/depth/image_raw
+http://<板子IP>:8080/                                   ← 话题列表首页
+```
+
+**可选 URL 参数：**
+
+```
+&quality=50       JPEG 质量（默认 80）
+&width=640        缩放宽度
+&fps=15           降帧率
+&type=ros_compressed   直接用话题里的压缩数据，不重新编码
+```
+
+**原理：** web_video_server 是独立的 ROS 节点，启动后：
+1. 监听 HTTP 端口
+2. 收到请求时遍历 DDS 域里所有 `sensor_msgs/Image` 话题
+3. 对指定话题建订阅，每帧编码 JPEG，用 `multipart/x-mixed-replace` 连续推送
+4. 浏览器对这个 MIME 类型原生支持，`<img>` 会自动更换每一帧
+
+**实测行为：**
+
+```
+域里新发布一个 /test_cam/image_raw
+  → 首页立刻多出一项，无需重启服务
+  → 单独访问该话题的流，HTTP 200 正常
+```
+
+### 方式 2：OrbbecViewer（官方 GUI，需要显示器或 VNC）
+
+```bash
+~/OrbbecViewer_v2.9.3_*/OrbbecViewer
+```
+
+**注意：它直接用 libOrbbecSDK 打开 V4L2 设备，和 `orbbec_camera` 节点互斥，不能同时开流。**
+
+### 方式 3：录包/存图后拷走
+
+```bash
+# 录包
+ros2 bag record -o 70_data/bag_$(date +%H%M%S) \
+  /camera/color/image_raw /camera/depth/image_raw /camera/color/camera_info
+
+# 存单帧快照（web_video_server 提供的接口）
+curl -o frame.jpg "http://localhost:8080/snapshot?topic=/camera/color/image_raw&type=jpeg"
+```
+
+**`image_view` 的两个现成工具对这台相机不适用：**
+
+```
+image_saver      报错 Unable to convert 16UC1 image to bgr8（深度是 16 位单通道）
+extract_images   对 compressed 话题不产文件
+```
