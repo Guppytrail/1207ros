@@ -555,3 +555,89 @@ average rate: 29.023
 | 4 | 深度 `424x240@90fps` 能否达成 | 未查 |
 | 5 | 关闭 IMU 是否能减少抖动（需长窗口复测）| 未查 |
 | 6 | 硬件触发（`enable_gmsl_trigger`）能否消除波动 | 未查，需切 DTB |
+
+---
+
+## 十、设备预设对比（7 个预设实测）
+
+### 10.1 预设怎么切换
+
+**只能在启动时指定：**
+
+```bash
+ros2 launch orbbec_camera gemini_330_series.launch.py \
+  uvc_backend:=v4l2 \
+  device_preset:="High Accuracy"
+```
+
+日志确认：
+
+```
+[INFO] [camera.camera]: Loaded device preset: High Accuracy
+```
+
+**不能运行时改：**
+
+```bash
+ros2 param set /camera/camera device_preset "High Accuracy"
+# 报错：Parameter device_preset can not be changed in runtime.
+```
+
+**`color_preset` 是无效参数**，设备不支持：
+
+```
+[WARN] [camera.camera]: Color preset is not supported by this device
+```
+
+### 10.2 七个预设的实测对比
+
+同一场景、相机不动，逐个切换预设采集一帧深度图统计。
+
+| preset | 有效像素 | 中位数 mm | 中心 mm | p99 mm | 标准差 mm |
+|---|---|---|---|---|---|
+| **high_density** | **64.1%** | 2502 | 398 | 10793 | 1545 |
+| medium_density | 49.7% | 2615 | 398 | 12522 | 1648 |
+| default | 48.6% | 2612 | 399 | 11993 | 1626 |
+| custom | 48.4% | 2615 | 398 | 11455 | 1549 |
+| **high_accuracy** | 39.1% | 2601 | 398 | **5181** | **1365** |
+| hand | 36.2% | 2607 | 398 | 11506 | 1512 |
+| factory_calib | — | — | — | — | **采集失败（no frame）** |
+
+![设备预设对比](figs/ch_camera_preset_compare.png)
+
+原始数据：`70_data/preset_compare/preset_summary.csv` 与各预设的 `*_stat.json`
+
+### 10.3 三条结论
+
+**① High Density 空洞最少**
+
+有效像素 64.1%，比 Default 的 48.6% 高 15.5 个百分点。
+代价是中位数最低（2502 mm）——可能填充了更多推测像素。
+
+**② High Accuracy 主动剪掉远距离**
+
+p99 只有 5181 mm，其他预设都在 11000–12500 mm 量级，标准差也最小（1365 mm）。
+
+**这是"高精度"的真实含义：牺牲远距离覆盖，换取可信范围内的准确度。**
+
+**③ 中心目标所有预设都一致**
+
+中心点深度 398–399 mm，六个预设全部相同。
+说明**预设切换只影响远处和边缘，不影响近距离中心的可信度**。
+
+### 10.4 局限（重要）
+
+- **单次采集**，没有重复测量，**不能作为精度结论**
+- **场景未标定**：不知道中心那 398 mm 是什么物体，中位数 2600 mm 是什么背景
+- **Factory Calib 采不到帧**，原因未查
+- 只统计了有效率和分布，**没有做绝对精度测量**（那需要平面目标和已知距离）
+
+### 10.5 采集脚本
+
+`50_scripts/diagnose/snap_depth.py`
+
+```bash
+python3 50_scripts/diagnose/snap_depth.py <输出目录> <标签>
+```
+
+输出三个文件：`<标签>_depth16.png`（16 位原始）、`<标签>_depth_vis.png`（可视化）、`<标签>_stat.json`（统计）
