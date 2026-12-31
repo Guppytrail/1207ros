@@ -44,3 +44,12 @@ git status -sb
 | ROS_DOMAIN_ID | 由 `40_config/host.env` 的 `R1207_REAL_ROS_DOMAIN_ID` 决定 |
 
 开发规范见 [AGENTS.md](AGENTS.md)。
+
+## 文档
+
+| 文档 | 内容 |
+|---|---|
+| [00_docs/README.md](00_docs/README.md) | 文档索引 |
+| [00_docs/01_模块_相机_Orbbec.md](00_docs/01_模块_相机_Orbbec.md) | 相机模块：快速上手 + 硬件链路 + 踩坑记录 |
+| [00_docs/02_环境与约定.md](00_docs/02_环境与约定.md) | 两台机器的环境、目录约定、工作流 |
+| [00_docs/03_部署与同步.md](00_docs/03_部署与同步.md) | 实机板 ↔ 开发机的同步流程 |
