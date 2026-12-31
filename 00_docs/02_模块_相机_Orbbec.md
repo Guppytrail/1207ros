@@ -1224,20 +1224,56 @@ python3 50_scripts/diagnose/snap_depth.py 70_data/ref_after after
 
 **本工程用 `system`**，与 brain 的 `camera.yaml` 一致。
 
-### 14.2 实测结果（time_domain=system）
+### 14.2 源码层面的实现（关键）
+
+```cpp
+// ob_camera_node.cpp L6748  getFrameTimestampUs()
+if (time_domain_ == "device") {
+    return frame->getTimeStampUs();          // 设备上电计时
+} else if (time_domain_ == "global") {
+    return frame->getGlobalTimeStampUs();    // 设备全局时标（SDK 做时钟拟合）
+} else {
+    return frame->getSystemTimeStampUs();    // ← system：主机 clock_gettime
+}
+```
+
+**`system` 模式下，时间戳直接来自主机的 `clock_gettime()`，设备时间戳不参与。**
+
+**所以 `system` 不存在「设备时钟与主机时钟偏差」这个问题——它根本没有设备时钟参与。**
+
+**真正需要担心设备时钟偏差的是 `global` 模式**：SDK 要把设备时标拟合到主机时间，brain 的注释说「实测可相对主机偏数秒」。
+
+### 14.3 实测的「延迟」不是「偏差」（概念区分）
+
+测量方法：
 
 ```
-日志确认: Current time domain: system
-
-彩色  时间戳 - 收到时刻 = 0.008 ~ 0.112 s，均值 0.015 s
-深度  时间戳 - 收到时刻 = 0.014 ~ 0.131 s，均值 0.023 s
+header.stamp  = SDK 收到帧那一刻，主机 clock_gettime 打的戳
+time.time()   = 查询/回调执行时刻
+差值          = 从「SDK 收到帧」到「我拿到数据」的端到端延迟
 ```
 
-**时间戳就是主机时间，偏差在 15–23 ms（这是采集到接收的传输+处理延迟，不是时钟偏差）。**
+**实测值：**
 
-验证方法：`CameraInfo.header.stamp` 与 `time.time()` 的差值应小于 1 秒。
+| 流 | 时间戳与查询时刻的差 | 真实含义 |
+|---|---|---|
+| 彩色 | 8 ~ 112 ms，均值 **15 ms** | 端到端延迟（发布+DDS传输+回调排队）|
+| 深度 | 14 ~ 131 ms，均值 **23 ms** | 同上 |
 
-### 14.3 多流时间戳对齐（待解决的问题）
+**这不是时钟偏差，是数据从采集到可用的延迟。** 物理意义是「数据新鲜度」。
+
+### 14.4 怎么验证 system 模式生效
+
+**不能只看「差多少毫秒」，要看时间戳是否与主机同源。** 可靠方法：
+
+1. 启动日志确认：`grep "Current time domain" /tmp/camera.log` → 应显示 `system`
+2. 时间戳必须落在「最近若干秒」的窗口内（若落到别的纪元，说明是 device 模式从 0 计时）
+3. 帧间隔必须与目标帧率吻合（`system` 下时间戳连续，`device` 下也连续但起点不同）
+
+**最有力的验证：对比 `global` 和 `system` 两种模式的时间戳与主机时间的差。**
+如果用 `global` 差值达到秒级、而 `system` 只有几十毫秒，就证明 system 确实走了主机时钟。**这一步本工程尚未做。**
+
+### 14.5 多流时间戳对齐（待解决的问题）
 
 ```
 彩色 vs 深度 时间戳差：均值 14.14 ms，std 2.21 ms，|max| 47.35 ms
@@ -1253,7 +1289,7 @@ python3 50_scripts/diagnose/snap_depth.py 70_data/ref_after after
 
 **这对多传感器融合有影响：做彩色-深度配准时不能假设时间戳完全一致，需要按 ±1 帧窗口匹配。**
 
-### 14.4 时钟同步的检查方法
+### 14.6 时钟同步的检查方法
 
 ```bash
 # 1. 确认 time_domain 设置生效
@@ -1261,7 +1297,7 @@ grep "Current time domain" /tmp/camera.log      # 应显示 system
 
 # 2. 验证时间戳是主机时钟
 python3 50_scripts/diagnose/camera_healthcheck.py
-# 输出: [PASS] 时间戳是主机时钟（偏差 0.039 s）→ time_domain=system
+# 输出: [PASS] 时间戳与主机时钟同源（最近一帧年龄 0.039 s）→ time_domain=system
 ```
 
 ---
@@ -1305,7 +1341,7 @@ python3 50_scripts/diagnose/depth_colorizer.py &   # 深度伪彩色
 | IMU | 已验证 | 170 Hz，重力模长 9.79（误差 0.2%）|
 | 设备预设 | 已验证 | 7 个中 6 个可用，配置在固件内部 |
 | 激光开关/能级 | 已验证 | 关 43.4% → 开 49.2%，能级 3 以上饱和 |
-| 时间域 | 已验证 | system 生效，与主机偏差 39 ms |
+| 时间域 | 已验证 | system 生效，端到端延迟 15–23 ms |
 | 分辨率选型 | 已验证 | 848×480 最优（64.5%）|
 | 深度可视化 | 已验证 | 自研 colorizer（驱动的会崩溃）|
 

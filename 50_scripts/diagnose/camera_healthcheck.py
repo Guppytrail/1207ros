@@ -90,9 +90,9 @@ def main():
             import datetime
             lag = time.time() - ts[-1]
             if abs(lag) < 1.0:
-                ok("时间戳是主机时钟（偏差 %.3f s）→ time_domain=system" % lag)
+                ok("时间戳与主机同源（最近一帧年龄 %.3f s，这是延迟不是偏差）→ time_domain=system" % lag)
             else:
-                wn("时间戳与主机差 %.3f s → 可能是 global 或 device 时钟" % lag)
+                wn("时间戳与主机差 %.3f s，超出正常延迟范围 → 可能是 global 或 device 时钟" % lag)
     except Exception as e:
         wn("时间域检查失败: %s" % e)
 
