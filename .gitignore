@@ -1,0 +1,27 @@
+# ================= 1207ros .gitignore =================
+# 原则：编译产物 / 运行数据 / 可重建之物不进库
+
+# ---- ROS colcon 编译产物 ----
+30_ros_ws/build/
+30_ros_ws/install/
+30_ros_ws/log/
+
+# ---- 运行数据：保留目录骨架，忽略数据本体 ----
+70_data/**
+!70_data/**/
+!70_data/**/.gitkeep
+
+# ---- 大体积二进制 / 运行与临时文件 ----
+*.bag
+*.db3
+*.pcd
+*.bin
+*.log
+*.tmp
+40_config/env/runtime/
+
+# ---- 开发环境垃圾 ----
+__pycache__/
+*.pyc
+.DS_Store
+._*
