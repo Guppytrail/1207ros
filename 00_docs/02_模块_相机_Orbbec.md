@@ -213,6 +213,11 @@ tegra-capture-vi:4
 
 ### 2.2 能力（SDK 枚举，共 520 个 profile）
 
+**官方图像数据流说明（p19）：**
+
+![图像数据流](figs/manual_05_dataflow.png)
+
+
 ```bash
 ros2 run orbbec_camera list_camera_profile_mode_node
 ```
@@ -256,6 +261,34 @@ ros2 run orbbec_camera list_depth_work_mode_node
 **GMSL 相机不走 UVC**。真正干活的是 `g300.ko`（Orbbec 厂商驱动）和 `obc_max96712.ko`（解串器驱动），不是内核的 `uvcvideo`。所以 `lsusb` 里看不到它。
 
 **第二个解串器**：`9-006b` 是同一个包里的第二块 MAX96712，A/B/C/D 四口全程 unlocked，没接相机。
+
+---
+
+### 2.0.3 外观、接口与组件（图源：官方 Datasheet）
+
+**产品实拍图（p11）：**
+
+![产品实拍](figs/manual_01_product_photo.png)
+
+**产品接口（p13）：**
+
+![产品接口](figs/manual_02_interfaces.png)
+
+背面接口：GMSL2/FAKRA-Z 或 USB Type-C，加 8-pin 多机同步口（RESET_IN / VSYNC_IN / TIMER_SYNC_IN / GND）。
+
+**产品组件爆炸图（p14，表 3-4-1）：**
+
+![组件爆炸图](figs/manual_03_exploded_view.png)
+
+从爆炸图能看清的硬件构成：
+
+```
+深度相机模组（双目 IR）
+激光测距模块（LRM）        ← 850nm 散斑投射
+彩色相机模组
+IMU（惯性测量单元）
+主板 / 结构件
+```
 
 ---
 
@@ -817,6 +850,24 @@ LDM 波长          850 nm
 ```
 [INFO] [camera.camera]: current interleave_ae_mode_: laser
 ```
+
+### 11.2.1 激光测距模块的视场角
+
+手册 3.4.5 节给出了 LRM 的视场角（表 3-4-6），并有侧视图和轴测图：
+
+![激光测距模块视场角](figs/manual_04_lrm_imu_fov.png)
+
+**这一页同时包含 IMU（3.4.6 节）的说明。**
+
+**注意区分三个 FOV：**
+
+| 对象 | 含义 |
+|---|---|
+| 深度 FOV（90°×60°） | 双目相机能测到深度的角度范围 |
+| 彩色 FOV（94°×62°） | RGB 相机的成像范围 |
+| **LRM FOV** | **激光散斑投射覆盖的角度范围** |
+
+**如果 LRM 的 FOV 小于深度 FOV，深度画面边缘就是「没有散斑照亮」的区域**——那些地方只能靠纯双目匹配，无纹理时会失效。这是边缘空洞率高的一个可能原因。
 
 ### 11.3 ROS 侧的参数
 
