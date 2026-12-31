@@ -1,0 +1,68 @@
+# ============================================================================
+# Orbbec Gemini 335Lg (GMSL2) 启动参数
+# ============================================================================
+# 被 50_scripts/units/start_camera.sh 读取，转成 ros2 launch 的 key:=value
+#
+# 每个参数后面的注释说明为什么这样设，以及是否经过本工程实测。
+# 修改前请先读 00_docs/02_模块_相机_Orbbec.md
+
+# --- 硬约束 ---
+# GMSL2 相机不走 UVC。默认后端 libuvc 打开后 13 个话题都在但无数据（publisher=0）。
+# 必须显式指定 v4l2，否则无图像。此约束与 brain 的 camera.yaml 一致。
+uvc_backend: v4l2
+
+# --- 开哪几路流 ---
+# 实测：彩色 + 深度两路足够，红外和点云默认关闭以省带宽和 CPU
+enable_color: true
+enable_depth: true
+enable_left_ir: false          # 双目红外，需要时再开
+enable_right_ir: false
+enable_point_cloud: false      # 需要 /camera/depth/points 时开
+enable_colored_point_cloud: false
+
+# --- IMU ---
+# 实测可用：/camera/gyro_accel/sample，170 Hz（目标 200 Hz，达成 85%）
+# 注意：IMU 不走 IIO，走 SDK 自己的路径；不开启时 IIO 设备数为 0
+enable_accel: true
+enable_gyro: true
+enable_sync_output_accel_gyro: true   # 两路合并成一个话题
+
+# --- 时间 ---
+# global = 设备时钟（默认），与主机有未知偏差
+# system = 主机时钟，与其他传感器可直接对比
+# 本工程用 system，与雷达/力传感器的时间戳可比
+time_domain: system
+enable_frame_sync: true               # 硬件帧同步，多流曝光对齐
+
+# --- 分辨率与帧率 ---
+# 实测：848x480@30 深度稳定 30.0fps，1280x720@30 彩色约 29fps
+# 手册：848x480 的最近工作距离是 0.34m，1280x800 是 0.25m
+depth_width: 848
+depth_height: 480
+depth_fps: 30
+color_width: 1280
+color_height: 720
+color_fps: 30
+
+# --- 深度算法 ---
+# 设备预设只能启动时指定，运行时改会报错
+# 实测对比（有效像素率）：high_density 64.1% > default 48.6% > high_accuracy 39.1%
+# 默认用 Default，与 brain 一致
+device_preset: "Default"
+
+# 激光：能级 0-6，默认 4。实测能级 3 以上有效像素率饱和（49.3%）
+# -1 = 不设置，用设备默认值
+laser_energy_level: -1
+enable_laser: true
+
+# --- 深度可视化 ---
+# none / jet / jet_inv / gray
+# ⚠️ 实测：任何非 none 的值都会导致 SIGSEGV（SDK 2.10.6 的 colorizeDepthImage bug）
+# 可视化改用 50_scripts/diagnose/depth_colorizer.py
+depth_colorizer_mode: none
+
+# --- QoS ---
+# RELIABLE 保证不丢帧，但和 BEST_EFFORT 的订阅者不兼容
+# 需要低延迟时改成 BEST_EFFORT
+color_qos: RELIABLE
+depth_qos: RELIABLE
