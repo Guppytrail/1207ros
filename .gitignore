@@ -25,3 +25,7 @@ __pycache__/
 *.pyc
 .DS_Store
 ._*
+
+# ---- 第三方包里的 3D 网格：体积大（117MB / 125 个），仅用于 RViz 可视化 ----
+**/meshes/**/*.STL
+**/meshes/**/*.stl
